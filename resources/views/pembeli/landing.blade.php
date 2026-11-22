@@ -29,7 +29,7 @@
         <div>
             <span class="kicker">KOLEKSI PILIHAN</span>
             <h2>Temukan motif yang menarik perhatianmu</h2>
-            <p>Beberapa koleksi terbaru dari Palugada Bandar.</p>
+            <p>Pilihan produk terlaris dan terbaru dari Palugada Bandar.</p>
         </div>
         <a href="{{ route('pembeli.katalog') }}" class="btn btn-outline">Lihat Semua Koleksi</a>
     </div>
