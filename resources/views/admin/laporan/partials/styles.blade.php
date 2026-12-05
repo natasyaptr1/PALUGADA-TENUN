@@ -792,4 +792,248 @@
         padding: 22px;
     }
 }
+
+
+/* ============================================
+   FOOTER LAPORAN - TAMPILAN SERAGAM
+   ============================================ */
+
+.pl-report .pl-report-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    margin-top: 24px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.pl-report .pl-report-footer-back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    padding: 0 22px;
+    border-radius: 12px;
+    background: #163f32;
+    color: #ffffff !important;
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: background .2s ease;
+}
+
+.pl-report .pl-report-footer-back:hover {
+    background: #103328;
+    color: #ffffff !important;
+}
+
+/* Pagination tanpa kotak putih besar */
+.pl-report .pl-report-page-links {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 7px;
+    width: auto;
+    margin-left: auto;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.pl-report .pl-report-page-links a,
+.pl-report .pl-report-page-links span {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0 12px;
+    border: 1px solid #dfe8e0;
+    border-radius: 9px;
+    background: #ffffff;
+    color: #52675a;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.pl-report .pl-report-page-links a:hover {
+    border-color: #9db9a5;
+    background: #f1f7f2;
+}
+
+.pl-report .pl-report-page-links .active {
+    background: #163f32;
+    color: #ffffff;
+    border-color: #163f32;
+}
+
+.pl-report .pl-report-page-links .disabled {
+    background: #f9faf9;
+    color: #aeb8b0;
+    border-color: #e9eee9;
+    cursor: default;
+}
+
+@media (max-width: 760px) {
+    .pl-report .pl-report-footer {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .pl-report .pl-report-footer-back {
+        width: fit-content;
+    }
+
+    .pl-report .pl-report-page-links {
+        margin-left: 0;
+        justify-content: flex-start;
+    }
+}
+
+/* ==============================================
+   PENYERAGAMAN TAMPILAN LAPORAN ADMIN
+   Mengikuti gaya Beranda dan Pesanan
+   ============================================== */
+
+.pl-report {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0 0 24px;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+    color: #29463b;
+}
+
+/* HEADER */
+.pl-report-head {
+    margin-bottom: 20px;
+}
+
+.pl-report-eyebrow {
+    margin-bottom: 8px;
+    color: #a8754e;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+.pl-report h1 {
+    margin: 0;
+    color: #163f32;
+    font-family: inherit;
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0;
+}
+
+.pl-report-subtitle {
+    margin-top: 8px;
+    color: #718078;
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+/* PENCARIAN DAN FILTER */
+.pl-report-toolbar {
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.pl-report-search input,
+.pl-report-filter summary {
+    height: 46px;
+    font-family: inherit;
+    font-size: 14px;
+}
+
+.pl-report-btn {
+    min-height: 46px;
+    font-size: 13px;
+}
+
+/* KARTU LAPORAN */
+.pl-report-card {
+    border: 1px solid #e1e8e2;
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 5px 18px rgba(29, 60, 44, .04);
+}
+
+.pl-report-card-head {
+    min-height: auto;
+    padding: 20px 22px;
+}
+
+.pl-report-card-head h2 {
+    color: #163f32;
+    font-family: inherit;
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.pl-report-card-head p {
+    margin-top: 5px;
+    color: #718078;
+    font-size: 13px;
+}
+
+/* TABEL LAPORAN */
+.pl-report-table {
+    color: #40584b;
+    font-family: inherit;
+    font-size: 13px;
+}
+
+.pl-report-table thead th {
+    padding: 14px 15px;
+    background: #f5f8f5;
+    color: #536b5d;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.pl-report-table tbody td {
+    padding: 15px;
+    color: #40584b;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.pl-report-table td strong {
+    color: #163f32;
+}
+
+.pl-report-table td small {
+    color: #849188;
+    font-size: 12px;
+}
+
+/* RESPONSIF */
+@media (max-width: 768px) {
+    .pl-report h1 {
+        font-size: 26px;
+    }
+
+    .pl-report-toolbar {
+        gap: 10px;
+    }
+
+    .pl-report-card-head {
+        padding: 17px;
+    }
+}
+
 </style>

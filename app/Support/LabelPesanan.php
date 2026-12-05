@@ -11,6 +11,7 @@ class LabelPesanan
         'menunggu_pembayaran',
         'dibayar',
         'diproses',
+        'dikirim',
         'selesai',
         'batal',
     ];
@@ -47,6 +48,7 @@ class LabelPesanan
             'menunggu_pembayaran' => 'Menunggu Pembayaran',
             'dibayar' => 'Dibayar',
             'diproses' => 'Diproses',
+            'dikirim' => 'Dikirim',
             'selesai' => 'Selesai',
             'batal', 'dibatalkan' => 'Dibatalkan',
             default => $status ? ucfirst(str_replace('_', ' ', $status)) : '-',
@@ -62,6 +64,7 @@ class LabelPesanan
             'menunggu_pembayaran' => 'status-pesanan-menunggu-pembayaran',
             'dibayar' => 'status-pesanan-dibayar',
             'diproses' => 'status-pesanan-diproses',
+            'dikirim' => 'status-pesanan-diproses',
             'selesai' => 'status-pesanan-selesai',
             'batal', 'dibatalkan' => 'status-pesanan-batal',
             default => 'status-pesanan-netral',

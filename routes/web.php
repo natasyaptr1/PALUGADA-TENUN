@@ -1,3 +1,4 @@
+
 <?php
 
 use App\Http\Controllers\Admin\BerandaController;
@@ -10,6 +11,7 @@ use App\Http\Controllers\Admin\ProdukController;
 use App\Http\Controllers\Admin\LaporanProduksiController;
 use App\Http\Controllers\Admin\LaporanStokController;
 use App\Http\Controllers\Admin\LaporanPenjualanController;
+use App\Http\Controllers\Admin\PesananMassalController;
 
 use App\Http\Controllers\AutentikasiController;
 
@@ -21,7 +23,6 @@ use App\Http\Controllers\Pembeli\PembatalanPesananController;
 use App\Http\Controllers\Pembeli\RekomendasiController;
 use App\Http\Controllers\Pembeli\OngkirController;
 
-use App\Services\RekomendasiProdukService;
 use App\Models\Produk;
 
 use Illuminate\Support\Facades\Route;
@@ -32,6 +33,7 @@ use Illuminate\Support\Facades\Route;
 // ==========================================
 
 Route::get('/', function () {
+
     if (auth()->check()) {
         return match (auth()->user()->peran) {
             'admin' => redirect()->route('admin.beranda'),
@@ -40,22 +42,78 @@ Route::get('/', function () {
         };
     }
 
-    $produkPilihan = Produk::query()
+    // PRODUK TERLARIS DARI TRANSAKSI SELESAI
+    $produkTerlaris = Produk::query()
         ->with('stok')
         ->where('status', 'aktif')
-        ->latest()
-        ->take(4)
+        ->whereHas('detailPesanan.pesanan', function ($query) {
+            $query->where('status_pesanan', 'selesai')
+                ->whereHas('pembayaran', function ($bayar) {
+                    $bayar->where('status_pembayaran', 'berhasil');
+                });
+        })
+        ->withSum([
+            'detailPesanan as jumlah_terjual' => function ($query) {
+                $query->whereHas('pesanan', function ($pesanan) {
+                    $pesanan
+                        ->where('status_pesanan', 'selesai')
+                        ->whereHas('pembayaran', function ($bayar) {
+                            $bayar->where('status_pembayaran', 'berhasil');
+                        });
+                });
+            },
+        ], 'jumlah')
+        ->orderByDesc('jumlah_terjual')
+        ->orderByDesc('created_at')
+        ->take(3)
         ->get();
 
-    return view('pembeli.landing', compact('produkPilihan'));
+    // TIGA PRODUK TERBARU
+    $produkTerbaru = Produk::query()
+        ->with('stok')
+        ->where('status', 'aktif')
+        ->whereNotIn('id', $produkTerlaris->pluck('id'))
+        ->latest('created_at')
+        ->take(3)
+        ->get();
+
+    $produkPilihan = $produkTerlaris
+        ->concat($produkTerbaru);
+
+    // TAMBAHAN JIKA JUMLAH BELUM MENCAPAI ENAM
+    if ($produkPilihan->count() < 6) {
+
+        $tambahanProduk = Produk::query()
+            ->with('stok')
+            ->where('status', 'aktif')
+            ->whereNotIn('id', $produkPilihan->pluck('id'))
+            ->latest('created_at')
+            ->take(6 - $produkPilihan->count())
+            ->get();
+
+        $produkPilihan = $produkPilihan
+            ->concat($tambahanProduk);
+    }
+
+    $produkPilihan = $produkPilihan
+        ->take(6)
+        ->values();
+
+    return view(
+        'pembeli.landing',
+        compact('produkPilihan')
+    );
+
 })->name('landing');
 
 
 // ==========================================
 // KATALOG PRODUK
+// REVISI REKOMENDASI SETELAH LOGIN
 // ==========================================
 
 Route::get('/katalog', function () {
+
     $cari = trim((string) request('cari', ''));
     $jenis = trim((string) request('jenis', ''));
 
@@ -69,10 +127,12 @@ Route::get('/katalog', function () {
 
     $stokTersedia = request('stok_tersedia') === '1';
 
+    // DAFTAR PRODUK KATALOG
     $daftarProduk = Produk::query()
         ->with('stok')
         ->where('status', 'aktif')
-        ->when($cari, function ($query) use ($cari) {
+
+        ->when($cari !== '', function ($query) use ($cari) {
             $query->where(function ($sub) use ($cari) {
                 $sub->where('nama_produk', 'like', "%{$cari}%")
                     ->orWhere('kode_produk', 'like', "%{$cari}%")
@@ -81,23 +141,29 @@ Route::get('/katalog', function () {
                     ->orWhere('warna', 'like', "%{$cari}%");
             });
         })
-        ->when($jenis, fn ($query) =>
-            $query->where('jenis', $jenis)
-        )
-        ->when($hargaMin !== null, fn ($query) =>
-            $query->where('harga', '>=', $hargaMin)
-        )
-        ->when($hargaMax !== null, fn ($query) =>
-            $query->where('harga', '<=', $hargaMax)
-        )
-        ->when($stokTersedia, fn ($query) =>
+
+        ->when($jenis !== '', function ($query) use ($jenis) {
+            $query->where('jenis', $jenis);
+        })
+
+        ->when($hargaMin !== null, function ($query) use ($hargaMin) {
+            $query->where('harga', '>=', $hargaMin);
+        })
+
+        ->when($hargaMax !== null, function ($query) use ($hargaMax) {
+            $query->where('harga', '<=', $hargaMax);
+        })
+
+        ->when($stokTersedia, function ($query) {
             $query->whereHas('stok', function ($stok) {
                 $stok->where('jumlah_stok', '>', 0);
-            })
-        )
+            });
+        })
+
         ->latest()
         ->get();
 
+    // JENIS PRODUK UNTUK FILTER
     $jenisProduk = Produk::query()
         ->where('status', 'aktif')
         ->whereNotNull('jenis')
@@ -110,18 +176,100 @@ Route::get('/katalog', function () {
     $rekomendasiProduk = collect();
     $produkTerlaris = collect();
 
+    // REKOMENDASI KHUSUS SETELAH PEMBELI LOGIN
     if (
         auth()->check() &&
         auth()->user()->peran === 'pembeli'
     ) {
-        $service = app(RekomendasiProdukService::class);
 
-        $rekomendasiProduk = $service->rekomendasiUntuk(
-            auth()->user(),
-            4
-        );
+        /*
+        |--------------------------------------------------------------------------
+        | 1. TIGA PRODUK TERLARIS
+        |--------------------------------------------------------------------------
+        | Hanya menghitung pesanan selesai dan pembayaran berhasil.
+        */
 
-        $produkTerlaris = $service->produkTerlaris(4);
+        $produkTerlaris = Produk::query()
+            ->with('stok')
+            ->where('status', 'aktif')
+            ->whereHas('detailPesanan.pesanan', function ($query) {
+                $query->where('status_pesanan', 'selesai')
+                    ->whereHas('pembayaran', function ($bayar) {
+                        $bayar->where('status_pembayaran', 'berhasil');
+                    });
+            })
+            ->withSum([
+                'detailPesanan as jumlah_terjual' => function ($query) {
+                    $query->whereHas('pesanan', function ($pesanan) {
+                        $pesanan
+                            ->where('status_pesanan', 'selesai')
+                            ->whereHas('pembayaran', function ($bayar) {
+                                $bayar->where(
+                                    'status_pembayaran',
+                                    'berhasil'
+                                );
+                            });
+                    });
+                },
+            ], 'jumlah')
+            ->orderByDesc('jumlah_terjual')
+            ->orderByDesc('created_at')
+            ->take(3)
+            ->get();
+
+        /*
+        |--------------------------------------------------------------------------
+        | 2. TIGA PRODUK TERBARU
+        |--------------------------------------------------------------------------
+        */
+
+        $produkTerbaru = Produk::query()
+            ->with('stok')
+            ->where('status', 'aktif')
+            ->whereNotIn(
+                'id',
+                $produkTerlaris->pluck('id')
+            )
+            ->latest('created_at')
+            ->take(3)
+            ->get();
+
+        /*
+        |--------------------------------------------------------------------------
+        | 3. GABUNGKAN TANPA DUPLIKASI
+        |--------------------------------------------------------------------------
+        */
+
+        $rekomendasiProduk = $produkTerlaris
+            ->concat($produkTerbaru);
+
+        /*
+        |--------------------------------------------------------------------------
+        | 4. PENUHI MAKSIMAL ENAM PRODUK
+        |--------------------------------------------------------------------------
+        */
+
+        if ($rekomendasiProduk->count() < 6) {
+
+            $tambahan = Produk::query()
+                ->with('stok')
+                ->where('status', 'aktif')
+                ->whereNotIn(
+                    'id',
+                    $rekomendasiProduk->pluck('id')
+                )
+                ->latest('created_at')
+                ->take(6 - $rekomendasiProduk->count())
+                ->get();
+
+            $rekomendasiProduk = $rekomendasiProduk
+                ->concat($tambahan);
+        }
+
+        $rekomendasiProduk = $rekomendasiProduk
+            ->unique('id')
+            ->take(6)
+            ->values();
     }
 
     return view('pembeli.katalog', compact(
@@ -135,6 +283,7 @@ Route::get('/katalog', function () {
         'rekomendasiProduk',
         'produkTerlaris'
     ));
+
 })->name('pembeli.katalog');
 
 
@@ -158,8 +307,7 @@ Route::middleware('guest')->group(function () {
     Route::get('/login', fn () => redirect('/masuk'))
         ->name('login');
 
-
-    // REGISTRASI AKUN
+    // REGISTRASI
     Route::get(
         '/daftar',
         [AutentikasiController::class, 'tampilDaftar']
@@ -170,24 +318,17 @@ Route::middleware('guest')->group(function () {
         [AutentikasiController::class, 'daftar']
     )->name('daftar.proses');
 
-
-    // ==========================================
-    // PREFERENSI SETELAH REGISTRASI
-    // ==========================================
-
-    // Halaman pemilihan kategori favorit
+    // PREFERENSI PEMBELI
     Route::get(
         '/daftar/preferensi',
         [AutentikasiController::class, 'tampilPreferensi']
     )->name('daftar.preferensi');
 
-    // Simpan preferensi pengguna
     Route::post(
         '/daftar/preferensi',
         [AutentikasiController::class, 'simpanPreferensi']
     )->name('daftar.preferensi.simpan');
 
-    // Lewati pemilihan preferensi
     Route::post(
         '/daftar/preferensi/lewati',
         [AutentikasiController::class, 'lewatiPreferensi']
@@ -209,6 +350,18 @@ Route::post(
 
 
 // ==========================================
+// PEMBARUAN STATUS PESANAN MASSAL ADMIN
+// ==========================================
+
+Route::middleware(['auth', 'peran:admin'])
+    ->post(
+        '/admin/pesanan/status-massal',
+        [PesananMassalController::class, 'update']
+    )
+    ->name('admin.pesanan.status-massal');
+
+
+// ==========================================
 // PEMBELI
 // ==========================================
 
@@ -223,7 +376,6 @@ Route::middleware(['auth', 'peran:pembeli'])
             [AkunController::class, 'beranda']
         )->name('akun');
 
-
         // PROFIL
         Route::get(
             '/profil',
@@ -234,7 +386,6 @@ Route::middleware(['auth', 'peran:pembeli'])
             '/profil',
             [AkunController::class, 'perbaruiProfil']
         )->name('profil.perbarui');
-
 
         // PESANAN
         Route::get(
@@ -252,11 +403,7 @@ Route::middleware(['auth', 'peran:pembeli'])
             [PembatalanPesananController::class, 'batalkan']
         )->name('pesanan.batalkan');
 
-
-        // ==================================
-        // KERANJANG - FIRJA
-        // ==================================
-
+        // KERANJANG
         Route::get(
             '/keranjang',
             [KeranjangController::class, 'index']
@@ -277,7 +424,6 @@ Route::middleware(['auth', 'peran:pembeli'])
             [KeranjangController::class, 'hapus']
         )->name('keranjang.hapus');
 
-
         // CHECKOUT
         Route::get(
             '/checkout',
@@ -294,7 +440,6 @@ Route::middleware(['auth', 'peran:pembeli'])
             [KeranjangController::class, 'pilihCheckout']
         )->name('keranjang.pilih-checkout');
 
-
         // REKOMENDASI PRODUK
         Route::get(
             '/rekomendasi',
@@ -305,7 +450,7 @@ Route::middleware(['auth', 'peran:pembeli'])
 
 
 // ==========================================
-// ONGKIR PEMBELI - SPRINT 4 PANJOL
+// ONGKIR PEMBELI
 // ==========================================
 
 Route::middleware(['auth', 'peran:pembeli'])
@@ -313,7 +458,6 @@ Route::middleware(['auth', 'peran:pembeli'])
     ->name('pembeli.ongkir.')
     ->group(function () {
 
-        // Mencari kota atau kecamatan tujuan pengiriman.
         Route::get(
             '/tujuan',
             [OngkirController::class, 'tujuan']
@@ -321,7 +465,6 @@ Route::middleware(['auth', 'peran:pembeli'])
             ->middleware('throttle:30,1')
             ->name('tujuan');
 
-        // Mengambil pilihan layanan kurir dan ongkir.
         Route::get(
             '/opsi',
             [OngkirController::class, 'opsi']
@@ -347,24 +490,18 @@ Route::middleware(['auth', 'peran:admin'])
             BerandaController::class
         )->name('beranda');
 
-
-        // ==========================================
         // PRODUK
-        // ==========================================
-
-        Route::resource('produk', ProdukController::class)
-            ->except(['show']);
+        Route::resource(
+            'produk',
+            ProdukController::class
+        )->except(['show']);
 
         Route::delete(
             'produk/{produk}/foto/{foto}',
             [ProdukController::class, 'destroyFoto']
         )->name('produk.foto.destroy');
 
-
-        // ==========================================
         // JENIS PRODUK
-        // ==========================================
-
         Route::resource(
             'jenis-produk',
             JenisProdukController::class
@@ -380,29 +517,19 @@ Route::middleware(['auth', 'peran:admin'])
             ->names('jenis_produk')
             ->except(['show']);
 
-
-        // ==========================================
         // PENENUN
-        // ==========================================
+        Route::resource(
+            'penenun',
+            PenenunController::class
+        )->except(['show']);
 
-        Route::resource('penenun', PenenunController::class)
-            ->except(['show']);
-
-
-        // ==========================================
         // STOK
-        // ==========================================
-
         Route::get(
             '/stok',
             [StokController::class, 'index']
         )->name('stok');
 
-
-        // ==========================================
         // TARGET PRODUKSI
-        // ==========================================
-
         Route::get(
             '/target-produksi/create',
             [TargetProduksiController::class, 'create']
@@ -438,11 +565,7 @@ Route::middleware(['auth', 'peran:admin'])
             [TargetProduksiController::class, 'cancel']
         )->name('target-produksi.cancel');
 
-
-        // ==========================================
-        // PESANAN ADMIN - PANJOL
-        // ==========================================
-
+        // PESANAN ADMIN
         Route::resource(
             'pesanan',
             PesananController::class
@@ -458,20 +581,15 @@ Route::middleware(['auth', 'peran:admin'])
             [PesananController::class, 'konfirmasiPembayaran']
         )->name('pesanan.konfirmasi-pembayaran');
 
-
-        // ==========================================
-        // HALAMAN PLACEHOLDER PEMBAYARAN
-        // ==========================================
-
-        Route::view('/pembayaran', 'admin.placeholder', [
-            'judul' => 'Pembayaran',
-            'deskripsi' => 'Transaksi pembayaran pembeli akan tampil di sini.',
-        ])->name('pembayaran');
-
-
-        // ==========================================
-        // LAPORAN ADMIN
-        // ==========================================
+        // PLACEHOLDER PEMBAYARAN
+        Route::view(
+            '/pembayaran',
+            'admin.placeholder',
+            [
+                'judul' => 'Pembayaran',
+                'deskripsi' => 'Transaksi pembayaran pembeli akan tampil di sini.',
+            ]
+        )->name('pembayaran');
 
         // HALAMAN UTAMA LAPORAN
         Route::view(
@@ -479,11 +597,7 @@ Route::middleware(['auth', 'peran:admin'])
             'admin.laporan.index'
         )->name('laporan');
 
-
-        // ==========================================
         // LAPORAN PRODUKSI
-        // ==========================================
-
         Route::get(
             '/laporan/produksi',
             [LaporanProduksiController::class, 'index']
@@ -499,11 +613,7 @@ Route::middleware(['auth', 'peran:admin'])
             [LaporanProduksiController::class, 'exportExcel']
         )->name('laporan.produksi.excel');
 
-
-        // ==========================================
         // LAPORAN STOK
-        // ==========================================
-
         Route::get(
             '/laporan/stok',
             [LaporanStokController::class, 'index']
@@ -519,11 +629,7 @@ Route::middleware(['auth', 'peran:admin'])
             [LaporanStokController::class, 'exportExcel']
         )->name('laporan.stok.excel');
 
-
-        // ==========================================
         // LAPORAN PENJUALAN
-        // ==========================================
-
         Route::get(
             '/laporan/penjualan',
             [LaporanPenjualanController::class, 'index']

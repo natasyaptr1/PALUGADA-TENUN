@@ -7,7 +7,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Pembayaran;
 use App\Models\Pesanan;
 use App\Support\AlurStatusPesanan;
-use App\Support\LabelPesanan;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,50 +17,147 @@ use Illuminate\View\View;
 class PesananController extends Controller
 {
     /**
-     * Menampilkan daftar pesanan Admin dengan pencarian,
-     * filter status, dan pagination tanpa kartu statistik.
+     * Menampilkan pesanan yang sudah dibayar.
+     * Pesanan paling lama ditampilkan terlebih dahulu.
      */
     public function index(Request $request): View
     {
-        $cari = trim((string) $request->input('cari'));
-        $statusInput = (string) $request->input('status');
-        $statusValid = LabelPesanan::normalisasiStatusFilter($statusInput);
+        $cari = trim((string) $request->input('cari', ''));
+        $statusInput = (string) $request->input('status', '');
 
         $daftarPesanan = Pesanan::query()
             ->whereNull('disembunyikan_admin_pada')
+
+            // Jangan tampilkan pesanan yang belum dibayar.
+            ->where('status_pesanan', '!=', 'menunggu_pembayaran')
+
+            // Pembayaran wajib benar-benar berhasil.
+            ->whereHas('pembayaran', function ($query) {
+                $query->where('status_pembayaran', 'berhasil');
+            })
+
             ->with([
                 'pembeli',
-                'pembayaran' => function ($q) {
-                    $q->orderByDesc('id');
+                'pembayaran' => function ($query) {
+                    $query->orderByDesc('id');
                 },
             ])
             ->withCount('detail')
+
+            // Pencarian kode, penerima, dan pembeli.
             ->when($cari !== '', function ($query) use ($cari) {
                 $query->where(function ($sub) use ($cari) {
-                    $sub->where('kode_pesanan', 'like', "%{$cari}%")
-                        ->orWhere('nama_penerima', 'like', "%{$cari}%")
-                        ->orWhereHas('pembeli', function ($pembeliQuery) use ($cari) {
-                            $pembeliQuery->where('nama', 'like', "%{$cari}%");
-                        });
+                    $sub->where(
+                        'kode_pesanan',
+                        'like',
+                        "%{$cari}%"
+                    )
+                    ->orWhere(
+                        'nama_penerima',
+                        'like',
+                        "%{$cari}%"
+                    )
+                    ->orWhereHas(
+                        'pembeli',
+                        function ($pembeliQuery) use ($cari) {
+                            $pembeliQuery->where(
+                                'nama',
+                                'like',
+                                "%{$cari}%"
+                            );
+                        }
+                    );
                 });
-            })
-            ->when($statusValid !== null, function ($query) use ($statusValid) {
-                $query->where('status_pesanan', $statusValid);
-            })
-            ->orderByDesc('tanggal_pesanan')
-            ->orderByDesc('id')
+            });
+
+        /*
+        |--------------------------------------------------------------------------
+        | FILTER STATUS PESANAN
+        |--------------------------------------------------------------------------
+        */
+
+        if ($statusInput === 'belum_diproses') {
+
+            // Sudah dibayar, tetapi belum diproses.
+            $daftarPesanan->where(
+                'status_pesanan',
+                'dibayar'
+            );
+
+        } elseif ($statusInput === 'diproses') {
+
+            $daftarPesanan->where(
+                'status_pesanan',
+                'diproses'
+            );
+
+        } elseif ($statusInput === 'dikirim') {
+
+            $daftarPesanan->where(
+                'status_pesanan',
+                'dikirim'
+            );
+
+        } elseif (
+            $statusInput === 'belum_dikirim' ||
+            $statusInput === 'perlu_tindakan'
+        ) {
+
+            // Belum dikirim mencakup Dibayar dan Diproses.
+            // Alias perlu_tindakan dipertahankan untuk Beranda.
+            $daftarPesanan->whereIn(
+                'status_pesanan',
+                ['dibayar', 'diproses']
+            );
+
+        } elseif ($statusInput === 'selesai') {
+
+            $daftarPesanan->where(
+                'status_pesanan',
+                'selesai'
+            );
+
+        } elseif ($statusInput === 'batal') {
+
+            // Tetap mendukung tautan/filter lama.
+            $daftarPesanan->where(
+                'status_pesanan',
+                'batal'
+            );
+
+        } elseif ($statusInput === 'dibayar') {
+
+            // Tetap mendukung parameter status lama.
+            $daftarPesanan->where(
+                'status_pesanan',
+                'dibayar'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | FIFO - PESANAN PALING LAMA DI ATAS
+        |--------------------------------------------------------------------------
+        */
+
+        $daftarPesanan = $daftarPesanan
+            ->orderBy('tanggal_pesanan', 'asc')
+            ->orderBy('id', 'asc')
             ->paginate(5)
             ->withQueryString();
 
-        return view('admin.pesanan.index', compact(
-            'daftarPesanan',
-            'cari',
-            'statusInput'
-        ));
+        return view(
+            'admin.pesanan.index',
+            compact(
+                'daftarPesanan',
+                'cari',
+                'statusInput'
+            )
+        );
     }
 
     /**
-     * Menampilkan detail informasi pesanan pembeli.
+     * Detail pesanan.
      */
     public function show(Pesanan $pesanan): View
     {
@@ -71,25 +167,31 @@ class PesananController extends Controller
                 $query->withTrashed()->with('produkFoto');
             },
             'pembayaran' => function ($query) {
-                $query->orderByDesc('id')->with('pengonfirmasi');
+                $query->orderByDesc('id')
+                    ->with('pengonfirmasi');
             },
         ]);
 
-        return view('admin.pesanan.show', compact('pesanan'));
+        return view(
+            'admin.pesanan.show',
+            compact('pesanan')
+        );
     }
 
     /**
-     * Memperbarui status operasional pesanan.
-     * Admin hanya boleh memproses dan menyelesaikan pesanan.
+     * Memperbarui status operasional satu pesanan.
      */
-    public function ubahStatus(Request $request, Pesanan $pesanan): RedirectResponse
-    {
+    public function ubahStatus(
+        Request $request,
+        Pesanan $pesanan
+    ): RedirectResponse {
         $request->validate([
             'aksi' => [
                 'required',
                 'string',
                 Rule::in([
                     AlurStatusPesanan::AKSI_PROSES,
+                    AlurStatusPesanan::AKSI_KIRIM,
                     AlurStatusPesanan::AKSI_SELESAI,
                 ]),
             ],
@@ -99,7 +201,6 @@ class PesananController extends Controller
         ]);
 
         $aksi = (string) $request->input('aksi');
-
         $berhasil = false;
         $pesanSukses = '';
 
@@ -109,13 +210,12 @@ class PesananController extends Controller
             &$berhasil,
             &$pesanSukses
         ) {
-            /** @var Pesanan|null $pesananTerkunci */
             $pesananTerkunci = Pesanan::lockForUpdate()
                 ->find($pesanan->id);
 
             if (
-                !$pesananTerkunci
-                || !AlurStatusPesanan::boleh(
+                !$pesananTerkunci ||
+                !AlurStatusPesanan::boleh(
                     $aksi,
                     $pesananTerkunci->status_pesanan
                 )
@@ -126,7 +226,25 @@ class PesananController extends Controller
             $statusLama = $pesananTerkunci->status_pesanan;
             $statusBaru = AlurStatusPesanan::statusTujuan($aksi);
 
+            /*
+             * Jangan memproses pesanan yang pembayarannya
+             * belum berhasil.
+             */
+            $pembayaranBerhasil = $pesananTerkunci
+                ->pembayaran()
+                ->where('status_pembayaran', 'berhasil')
+                ->exists();
+
+            if (!$pembayaranBerhasil) {
+                return;
+            }
+
             $pesananTerkunci->status_pesanan = $statusBaru;
+
+            if ($statusBaru === 'selesai') {
+                $pesananTerkunci->tanggal_selesai = now();
+            }
+
             $pesananTerkunci->save();
 
             Log::info('Status operasional pesanan diubah', [
@@ -137,7 +255,9 @@ class PesananController extends Controller
             ]);
 
             $berhasil = true;
-            $pesanSukses = AlurStatusPesanan::pesanSukses($aksi);
+            $pesanSukses = AlurStatusPesanan::pesanSukses(
+                $aksi
+            );
         });
 
         if (!$berhasil) {
@@ -145,7 +265,9 @@ class PesananController extends Controller
                 ->route('admin.pesanan.show', $pesanan)
                 ->with(
                     'error',
-                    'Status pesanan sudah berubah atau aksi tidak diizinkan. Muat ulang halaman.'
+                    'Status tidak dapat diperbarui. ' .
+                    'Pastikan pembayaran berhasil dan ' .
+                    'urutan status sudah sesuai.'
                 );
         }
 
@@ -155,10 +277,12 @@ class PesananController extends Controller
     }
 
     /**
-     * Mengonfirmasi pembayaran Cash pesanan oleh Admin.
+     * Konfirmasi pembayaran Cash.
+     * Fungsi tetap dipertahankan dari controller asli.
      */
-    public function konfirmasiPembayaran(Pesanan $pesanan): RedirectResponse
-    {
+    public function konfirmasiPembayaran(
+        Pesanan $pesanan
+    ): RedirectResponse {
         $pesanGagalPrekondisi = null;
 
         try {
@@ -166,31 +290,34 @@ class PesananController extends Controller
                 $pesanan,
                 &$pesanGagalPrekondisi
             ) {
-                /** @var Pesanan|null $pesananTerkunci */
                 $pesananTerkunci = Pesanan::lockForUpdate()
                     ->find($pesanan->id);
 
                 if (
-                    !$pesananTerkunci
-                    || $pesananTerkunci->status_pesanan !== 'menunggu_pembayaran'
+                    !$pesananTerkunci ||
+                    $pesananTerkunci->status_pesanan !==
+                        'menunggu_pembayaran'
                 ) {
-                    $pesanGagalPrekondisi = 'Pesanan ini tidak menunggu pembayaran.';
+                    $pesanGagalPrekondisi =
+                        'Pesanan ini tidak menunggu pembayaran.';
                     return;
                 }
 
-                /** @var Pembayaran|null $pembayaranTerbaru */
-                $pembayaranTerbaru = $pesananTerkunci->pembayaran()
+                $pembayaranTerbaru = $pesananTerkunci
+                    ->pembayaran()
                     ->orderByDesc('id')
                     ->lockForUpdate()
                     ->first();
 
                 if (
-                    !$pembayaranTerbaru
-                    || $pembayaranTerbaru->metode !== 'cash'
-                    || $pembayaranTerbaru->status_pembayaran !== 'menunggu'
+                    !$pembayaranTerbaru ||
+                    $pembayaranTerbaru->metode !== 'cash' ||
+                    $pembayaranTerbaru->status_pembayaran !==
+                        'menunggu'
                 ) {
                     $pesanGagalPrekondisi =
-                        'Pembayaran terbaru bukan pembayaran Cash yang menunggu konfirmasi.';
+                        'Pembayaran terbaru bukan pembayaran Cash ' .
+                        'yang menunggu konfirmasi.';
                     return;
                 }
 
@@ -210,28 +337,34 @@ class PesananController extends Controller
 
                 if ($jumlahBayarFormat !== $totalPesananFormat) {
                     $pesanGagalPrekondisi =
-                        'Jumlah pembayaran tidak sesuai dengan total pesanan.';
+                        'Jumlah pembayaran tidak sesuai ' .
+                        'dengan total pesanan.';
                     return;
                 }
 
-                // Ubah status pembayaran
-                $pembayaranTerbaru->status_pembayaran = 'berhasil';
+                $pembayaranTerbaru->status_pembayaran =
+                    'berhasil';
                 $pembayaranTerbaru->tanggal_bayar = now();
-                $pembayaranTerbaru->dikonfirmasi_oleh = auth()->id();
+                $pembayaranTerbaru->dikonfirmasi_oleh =
+                    auth()->id();
                 $pembayaranTerbaru->save();
 
-                // Ubah status pesanan
                 $pesananTerkunci->status_pesanan = 'dibayar';
                 $pesananTerkunci->save();
 
-                // Memicu pengurangan stok melalui listener yang sudah ada
-                PembayaranBerhasil::dispatch($pesananTerkunci->fresh());
+                // Event stok yang telah digunakan aplikasi.
+                PembayaranBerhasil::dispatch(
+                    $pesananTerkunci->fresh()
+                );
 
-                Log::info('Pembayaran Cash pesanan berhasil dikonfirmasi', [
-                    'pesanan_id' => $pesananTerkunci->id,
-                    'pembayaran_id' => $pembayaranTerbaru->id,
-                    'admin_id' => auth()->id(),
-                ]);
+                Log::info(
+                    'Pembayaran Cash pesanan berhasil dikonfirmasi',
+                    [
+                        'pesanan_id' => $pesananTerkunci->id,
+                        'pembayaran_id' => $pembayaranTerbaru->id,
+                        'admin_id' => auth()->id(),
+                    ]
+                );
             });
         } catch (\Throwable $e) {
             Log::error('Gagal mengonfirmasi pembayaran Cash', [
@@ -240,12 +373,13 @@ class PesananController extends Controller
             ]);
 
             $isBusiness = !(
-                $e instanceof \Illuminate\Database\QueryException
-                || $e instanceof \PDOException
-                || $e instanceof \Error
+                $e instanceof \Illuminate\Database\QueryException ||
+                $e instanceof \PDOException ||
+                $e instanceof \Error
             );
 
-            $pesanSingkat = $isBusiness && !empty($e->getMessage())
+            $pesanSingkat = $isBusiness &&
+                !empty($e->getMessage())
                 ? rtrim($e->getMessage(), '.')
                 : 'Terjadi kesalahan sistem';
 
@@ -253,7 +387,9 @@ class PesananController extends Controller
                 ->route('admin.pesanan.show', $pesanan)
                 ->with(
                     'error',
-                    "Konfirmasi gagal diproses. Tidak ada perubahan yang disimpan: {$pesanSingkat}."
+                    'Konfirmasi gagal diproses. ' .
+                    'Tidak ada perubahan yang disimpan: ' .
+                    $pesanSingkat . '.'
                 );
         }
 
@@ -267,7 +403,8 @@ class PesananController extends Controller
             ->route('admin.pesanan.show', $pesanan)
             ->with(
                 'success',
-                'Pembayaran Cash berhasil dikonfirmasi. Pesanan berstatus Dibayar.'
+                'Pembayaran Cash berhasil dikonfirmasi. ' .
+                'Pesanan berstatus Dibayar.'
             );
     }
 
@@ -275,8 +412,9 @@ class PesananController extends Controller
      * Menyembunyikan pesanan batal dari daftar Admin.
      * Data transaksi tidak dihapus permanen.
      */
-    public function destroy(Pesanan $pesanan): RedirectResponse
-    {
+    public function destroy(
+        Pesanan $pesanan
+    ): RedirectResponse {
         $berhasil = DB::transaction(function () use ($pesanan) {
             $pesananTerkunci = Pesanan::query()
                 ->whereKey($pesanan->id)
@@ -284,26 +422,27 @@ class PesananController extends Controller
                 ->firstOrFail();
 
             if (
-                $pesananTerkunci->status_pesanan !== 'batal'
-                || $pesananTerkunci->disembunyikan_admin_pada !== null
+                $pesananTerkunci->status_pesanan !== 'batal' ||
+                $pesananTerkunci->disembunyikan_admin_pada !==
+                    null
             ) {
                 return false;
             }
 
-            // Jangan sembunyikan pesanan dengan pembayaran
-            // yang masih menunggu atau sudah berhasil.
-            $pembayaranAktif = $pesananTerkunci->pembayaran()
-                ->whereIn('status_pembayaran', [
-                    'menunggu',
-                    'berhasil',
-                ])
+            $pembayaranAktif = $pesananTerkunci
+                ->pembayaran()
+                ->whereIn(
+                    'status_pembayaran',
+                    ['menunggu', 'berhasil']
+                )
                 ->exists();
 
             if ($pembayaranAktif) {
                 return false;
             }
 
-            $pesananTerkunci->disembunyikan_admin_pada = now();
+            $pesananTerkunci->disembunyikan_admin_pada =
+                now();
             $pesananTerkunci->save();
 
             Log::info('Pesanan disembunyikan dari daftar Admin', [
@@ -319,7 +458,9 @@ class PesananController extends Controller
                 ->route('admin.pesanan.index')
                 ->with(
                     'error',
-                    'Pesanan tidak dapat dihapus. Hanya pesanan batal tanpa pembayaran aktif yang diperbolehkan.'
+                    'Pesanan tidak dapat dihapus. ' .
+                    'Hanya pesanan batal tanpa pembayaran aktif ' .
+                    'yang diperbolehkan.'
                 );
         }
 

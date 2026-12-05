@@ -106,7 +106,7 @@
                             Menunggu pembayaran. Status berubah menjadi Dibayar otomatis setelah pembayaran dikonfirmasi.
                         </p>
                     @endif
-                @elseif($pesanan->status_pesanan === 'dibayar' || $pesanan->status_pesanan === 'diproses')
+                @elseif($pesanan->status_pesanan === 'dibayar' || $pesanan->status_pesanan === 'diproses' || $pesanan->status_pesanan === 'dikirim')
                     <p class="pesanan-action-note">
                         Pesanan yang sudah dibayar dapat diproses oleh Admin sesuai tahapan pesanan.
                     </p>

@@ -58,7 +58,7 @@ class LaporanPenjualanController extends Controller
             'q' => ['nullable', 'string', 'max:120'],
             'tanggal_mulai' => ['nullable', 'date'],
             'tanggal_akhir' => ['nullable', 'date', 'after_or_equal:tanggal_mulai'],
-            'status_pesanan' => ['nullable', 'in:menunggu_pembayaran,dibayar,diproses,selesai,batal'],
+            'status_pesanan' => ['nullable', 'in:menunggu_pembayaran,dibayar,diproses,dikirim,selesai,batal'],
             'metode' => ['nullable', 'in:cash,midtrans'],
             'status_pembayaran' => ['nullable', 'in:menunggu,berhasil,gagal,kedaluwarsa'],
         ]);
@@ -66,7 +66,7 @@ class LaporanPenjualanController extends Controller
 
     private function summary($query): array
     {
-        $pesananBerhasil = (clone $query)->whereHas('pembayaran', fn ($pembayaran) =>
+        $pesananBerhasil = (clone $query)->where('status_pesanan', 'selesai')->whereHas('pembayaran', fn ($pembayaran) =>
             $pembayaran->where('status_pembayaran', 'berhasil')
         );
 
@@ -132,7 +132,7 @@ class LaporanPenjualanController extends Controller
 
         return Pdf::loadView('admin.laporan.pdf', [
             'judul' => 'Laporan Penjualan',
-            'deskripsi' => 'Daftar pesanan dan status pembayaran. Omzet hanya menghitung transaksi dengan pembayaran berhasil.',
+            'deskripsi' => 'Daftar pesanan dan status pembayaran. Pemasukan hanya menghitung pesanan selesai dengan pembayaran berhasil.',
             'headers' => $headers,
             'rows' => $rows,
             'filter' => $request->only(['q', 'tanggal_mulai', 'tanggal_akhir', 'status_pesanan', 'metode', 'status_pembayaran']),

@@ -1092,7 +1092,7 @@
             </p>
 
             <a class="pb-order-button" href="{{ route('pembeli.katalog') }}">
-                Mulai Belanja →
+                Mulai Belanja
             </a>
         </div>
 

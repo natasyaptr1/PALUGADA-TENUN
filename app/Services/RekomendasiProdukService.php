@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\DB;
 
 class RekomendasiProdukService
 {
+    /**
+     * Produk aktif yang layak direkomendasikan.
+     */
     private function produkLayak(): Collection
     {
         return Produk::query()
@@ -33,190 +36,44 @@ class RekomendasiProdukService
             ->get();
     }
 
-    private function tokenisasi(string $teks): array
+    /**
+     * Normalisasi kategori agar huruf besar/kecil
+     * tidak memengaruhi pencocokan.
+     */
+    private function normalisasiKategori(?string $kategori): string
     {
-        $teks = mb_strtolower($teks, 'UTF-8');
-
-        return preg_split(
-            '/[^\p{L}\p{N}]+/u',
-            $teks,
-            -1,
-            PREG_SPLIT_NO_EMPTY
-        ) ?: [];
-    }
-
-    private function tf(array $kata): array
-    {
-        if (empty($kata)) {
-            return [];
-        }
-
-        $jumlah = count($kata);
-        $frekuensi = array_count_values($kata);
-
-        foreach ($frekuensi as $term => $nilai) {
-            $frekuensi[$term] = $nilai / $jumlah;
-        }
-
-        return $frekuensi;
-    }
-
-    private function cosine(array $a, array $b): float
-    {
-        $dot = 0;
-        $normA = 0;
-        $normB = 0;
-
-        foreach ($a as $term => $nilai) {
-            $dot += $nilai * ($b[$term] ?? 0);
-            $normA += $nilai ** 2;
-        }
-
-        foreach ($b as $nilai) {
-            $normB += $nilai ** 2;
-        }
-
-        if ($normA == 0 || $normB == 0) {
-            return 0;
-        }
-
-        return $dot / (sqrt($normA) * sqrt($normB));
-    }
-
-    public function rekomendasiUntuk(
-        Pengguna $pengguna,
-        int $limit = 4
-    ): Collection {
-        $kategori = $pengguna->preferensi()
-            ->pluck('kategori')
-            ->filter()
-            ->unique()
-            ->values();
-
-        if ($kategori->isEmpty()) {
-            return collect();
-        }
-
-        $produk = $this->produkLayak();
-
-        if ($produk->isEmpty()) {
-            return collect();
-        }
-
-        // Dokumen pengguna dan dokumen produk
-        $dokumen = [
-            $this->tokenisasi($kategori->implode(' '))
-        ];
-
-        foreach ($produk as $item) {
-            $dokumen[] = $this->tokenisasi(implode(' ', [
-                $item->jenis,
-                $item->nama_produk,
-                $item->motif,
-                $item->warna,
-                $item->material,
-            ]));
-        }
-
-        // Document Frequency
-        $df = [];
-
-        foreach ($dokumen as $kata) {
-            foreach (array_unique($kata) as $term) {
-                $df[$term] = ($df[$term] ?? 0) + 1;
-            }
-        }
-
-        // Inverse Document Frequency
-        $idf = [];
-        $n = count($dokumen);
-
-        foreach ($df as $term => $frekuensi) {
-            $idf[$term] = log(
-                ($n + 1) / ($frekuensi + 1)
-            ) + 1;
-        }
-
-        // Membentuk vektor TF-IDF
-        $vektor = [];
-
-        foreach ($dokumen as $kata) {
-            $nilaiTf = $this->tf($kata);
-            $hasil = [];
-
-            foreach ($nilaiTf as $term => $nilai) {
-                $hasil[$term] = $nilai * $idf[$term];
-            }
-
-            $vektor[] = $hasil;
-        }
-
-        $kategoriFavorit = $kategori
-            ->map(fn ($nilai) =>
-                mb_strtolower(trim($nilai), 'UTF-8')
-            )
-            ->all();
-
-        $hasilRekomendasi = [];
-
-        foreach ($produk as $index => $item) {
-            $similarity = $this->cosine(
-                $vektor[0],
-                $vektor[$index + 1]
-            );
-
-            $sesuaiKategori = in_array(
-                mb_strtolower(
-                    trim((string) $item->jenis),
-                    'UTF-8'
-                ),
-                $kategoriFavorit,
-                true
-            );
-
-            // 60% kemiripan teks, 40% kategori
-            $skor = (0.6 * $similarity)
-                + (0.4 * ($sesuaiKategori ? 1 : 0));
-
-            if ($skor > 0) {
-                $hasilRekomendasi[] = [
-                    'produk' => $item,
-                    'skor' => $skor,
-                ];
-            }
-        }
-
-        usort(
-            $hasilRekomendasi,
-            fn ($a, $b) =>
-                ($b['skor'] <=> $a['skor'])
-                ?: ($a['produk']->id <=> $b['produk']->id)
+        return mb_strtolower(
+            trim((string) $kategori),
+            'UTF-8'
         );
-
-        return collect($hasilRekomendasi)
-            ->take($limit)
-            ->pluck('produk')
-            ->values();
     }
 
-    public function produkTerlaris(int $limit = 4): Collection
+    /**
+     * Hitung penjualan produk berdasarkan
+     * pembayaran berhasil.
+     */
+    private function jumlahTerjual(Collection $produk): Collection
     {
-        $produk = $this->produkLayak();
-
         if ($produk->isEmpty()) {
             return collect();
         }
 
-        // Hitung penjualan hanya dari pembayaran berhasil.
-        // EXISTS mencegah penghitungan ganda ketika satu
-        // pesanan memiliki beberapa catatan pembayaran.
-        $penjualan = DB::table('detail_pesanan as dp')
+        return DB::table('detail_pesanan as dp')
             ->select('dp.produk_id')
             ->selectRaw('SUM(dp.jumlah) AS total_terjual')
             ->whereIn(
                 'dp.produk_id',
                 $produk->pluck('id')->all()
             )
+            ->whereExists(function ($query) {
+                $query->selectRaw('1')
+                    ->from('pesanan as ps')
+                    ->whereColumn('ps.id', 'dp.pesanan_id')
+                    ->whereNotIn('ps.status_pesanan', [
+                        'batal',
+                        'dibatalkan',
+                    ]);
+            })
             ->whereExists(function ($query) {
                 $query->selectRaw('1')
                     ->from('pembayaran as pb')
@@ -231,18 +88,229 @@ class RekomendasiProdukService
             })
             ->groupBy('dp.produk_id')
             ->pluck('total_terjual', 'produk_id');
+    }
+
+    /**
+     * Ambil kategori yang paling sering dibeli
+     * berdasarkan transaksi berhasil.
+     */
+    private function kategoriSeringDibeli(
+        Pengguna $pengguna
+    ): ?string {
+
+        $riwayat = DB::table('detail_pesanan as dp')
+            ->join(
+                'pesanan as ps',
+                'ps.id',
+                '=',
+                'dp.pesanan_id'
+            )
+            ->join(
+                'produk as pr',
+                'pr.id',
+                '=',
+                'dp.produk_id'
+            )
+            ->select('pr.jenis')
+            ->selectRaw('SUM(dp.jumlah) AS total_dibeli')
+            ->where('ps.pembeli_id', $pengguna->id)
+            ->whereNotIn('ps.status_pesanan', [
+                'batal',
+                'dibatalkan',
+            ])
+            ->whereNotNull('pr.jenis')
+            ->where('pr.jenis', '!=', '')
+            ->where('pr.jenis', 'not like', 'AES1:%')
+            ->whereExists(function ($query) {
+                $query->selectRaw('1')
+                    ->from('pembayaran as pb')
+                    ->whereColumn(
+                        'pb.pesanan_id',
+                        'ps.id'
+                    )
+                    ->where(
+                        'pb.status_pembayaran',
+                        'berhasil'
+                    );
+            })
+            ->groupBy('pr.jenis')
+            ->orderByDesc('total_dibeli')
+            ->orderBy('pr.jenis')
+            ->first();
+
+        return $riwayat?->jenis;
+    }
+
+    /**
+     * Rekomendasi personal:
+     *
+     * - Pelanggan baru: kategori favorit.
+     * - Pelanggan lama: kategori favorit dan
+     *   kategori paling sering dibeli.
+     * - Urutkan berdasarkan jumlah terjual.
+     * - Jika belum pernah terjual, produk tetap
+     *   dapat direkomendasikan berdasarkan terbaru.
+     */
+    public function rekomendasiUntuk(
+        Pengguna $pengguna,
+        int $limit = 4
+    ): Collection {
+
+        if ($limit <= 0) {
+            return collect();
+        }
+
+        // ==========================================
+        // 1. AMBIL KATEGORI FAVORIT
+        // ==========================================
+
+        $kategoriFavorit = $pengguna->preferensi()
+            ->pluck('kategori')
+            ->map(
+                fn ($kategori) =>
+                    $this->normalisasiKategori($kategori)
+            )
+            ->filter()
+            ->unique()
+            ->values();
+
+        // ==========================================
+        // 2. CEK KATEGORI YANG SERING DIBELI
+        // ==========================================
+
+        $kategoriRiwayat = $this->kategoriSeringDibeli(
+            $pengguna
+        );
+
+        if ($kategoriRiwayat !== null) {
+            $kategoriFavorit->push(
+                $this->normalisasiKategori($kategoriRiwayat)
+            );
+        }
+
+        // ==========================================
+        // 3. GABUNGKAN KATEGORI
+        // ==========================================
+
+        $kategoriRekomendasi = $kategoriFavorit
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($kategoriRekomendasi)) {
+            return collect();
+        }
+
+        // ==========================================
+        // 4. FILTER SESUAI KATEGORI
+        // ==========================================
+
+        $produk = $this->produkLayak()
+            ->filter(function ($item) use ($kategoriRekomendasi) {
+
+                $kategoriProduk = $this->normalisasiKategori(
+                    $item->jenis
+                );
+
+                return in_array(
+                    $kategoriProduk,
+                    $kategoriRekomendasi,
+                    true
+                );
+            })
+            ->values();
+
+        if ($produk->isEmpty()) {
+            return collect();
+        }
+
+        // ==========================================
+        // 5. AMBIL DATA PENJUALAN
+        // ==========================================
+
+        $penjualan = $this->jumlahTerjual($produk);
+
+        // ==========================================
+        // 6. URUTKAN PRODUK
+        // ==========================================
+        //
+        // Produk terlaris ditempatkan lebih dahulu.
+        //
+        // Produk yang belum terjual tetap masuk
+        // dengan nilai penjualan 0.
+        //
+        // Jika jumlah penjualan sama, urutkan
+        // berdasarkan tanggal produk terbaru.
+        //
+
+        return $produk
+            ->sort(function ($a, $b) use ($penjualan) {
+
+                $terjualA = (int) (
+                    $penjualan[$a->id] ?? 0
+                );
+
+                $terjualB = (int) (
+                    $penjualan[$b->id] ?? 0
+                );
+
+                $bandingPenjualan = $terjualB <=> $terjualA;
+
+                if ($bandingPenjualan !== 0) {
+                    return $bandingPenjualan;
+                }
+
+                $tanggalA = $a->created_at?->timestamp ?? 0;
+                $tanggalB = $b->created_at?->timestamp ?? 0;
+
+                return ($tanggalB <=> $tanggalA)
+                    ?: ($b->id <=> $a->id);
+            })
+            ->take($limit)
+            ->values();
+    }
+
+    /**
+     * Produk terlaris seluruh toko.
+     *
+     * Bagian ini tetap hanya menampilkan
+     * produk yang memiliki penjualan berhasil.
+     */
+    public function produkTerlaris(
+        int $limit = 4
+    ): Collection {
+
+        if ($limit <= 0) {
+            return collect();
+        }
+
+        $produk = $this->produkLayak();
+
+        if ($produk->isEmpty()) {
+            return collect();
+        }
+
+        $penjualan = $this->jumlahTerjual($produk);
 
         return $produk
             ->filter(
                 fn ($item) =>
                     (int) ($penjualan[$item->id] ?? 0) > 0
             )
-            ->sort(
-                fn ($a, $b) =>
-                    ((int) ($penjualan[$b->id] ?? 0)
-                    <=> (int) ($penjualan[$a->id] ?? 0))
-                    ?: ($a->id <=> $b->id)
-            )
+            ->sort(function ($a, $b) use ($penjualan) {
+
+                $terjualA = (int) (
+                    $penjualan[$a->id] ?? 0
+                );
+
+                $terjualB = (int) (
+                    $penjualan[$b->id] ?? 0
+                );
+
+                return ($terjualB <=> $terjualA)
+                    ?: ($a->id <=> $b->id);
+            })
             ->take($limit)
             ->values();
     }

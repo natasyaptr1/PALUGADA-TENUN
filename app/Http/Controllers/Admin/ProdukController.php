@@ -20,10 +20,10 @@ class ProdukController extends Controller
      */
     public function index(Request $request): View
     {
-        $perHalaman = (int) $request->input('per_halaman', 10);
+        $perHalaman = (int) $request->input('per_halaman', 8);
 
         if ($perHalaman < 1 || $perHalaman > 100) {
-            $perHalaman = 10;
+            $perHalaman = 8;
         }
 
         $daftarProduk = Produk::query()

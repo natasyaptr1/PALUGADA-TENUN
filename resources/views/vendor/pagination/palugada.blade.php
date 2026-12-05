@@ -1,16 +1,6 @@
 @if ($paginator->total() > 0)
 <nav class="pg-wrap" role="navigation" aria-label="Navigasi halaman">
 
-    <p class="pg-info">
-        Menampilkan
-        <strong>{{ $paginator->firstItem() }}</strong>
-        sampai
-        <strong>{{ $paginator->lastItem() }}</strong>
-        dari
-        <strong>{{ $paginator->total() }}</strong>
-        data
-    </p>
-
     <div class="pg-pages">
 
         {{-- TOMBOL SEBELUMNYA --}}

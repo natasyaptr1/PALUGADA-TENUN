@@ -5,11 +5,13 @@ namespace App\Support;
 class AlurStatusPesanan
 {
     public const AKSI_PROSES = 'proses';
+    public const AKSI_KIRIM = 'kirim';
     public const AKSI_SELESAI = 'selesai';
     public const AKSI_BATALKAN = 'batalkan';
 
     public const AKSI_VALID = [
         self::AKSI_PROSES,
+        self::AKSI_KIRIM,
         self::AKSI_SELESAI,
     ];
 
@@ -25,8 +27,16 @@ class AlurStatusPesanan
             'pesan_sukses' => 'Pesanan berhasil diproses.',
             'format_konfirmasi' => 'Apakah Anda yakin ingin memproses pesanan %s?',
         ],
-        self::AKSI_SELESAI => [
+        self::AKSI_KIRIM => [
             'status_asal' => 'diproses',
+            'status_tujuan' => 'dikirim',
+            'label_tombol' => 'Tandai Dikirim',
+            'kelas_tombol' => 'btn btn-primary',
+            'pesan_sukses' => 'Pesanan ditandai dikirim.',
+            'format_konfirmasi' => 'Apakah pesanan %s sudah dikirim?',
+        ],
+        self::AKSI_SELESAI => [
+            'status_asal' => 'dikirim',
             'status_tujuan' => 'selesai',
             'label_tombol' => 'Tandai Selesai',
             'kelas_tombol' => 'btn btn-primary',

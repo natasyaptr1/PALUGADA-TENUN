@@ -42,21 +42,29 @@ class AkunController extends Controller
         return back()->with('success', 'Profil berhasil diperbarui.');
     }
 
-    
+      
     public function pesanan(Request $request): View
     {
         $daftarPesanan = $request->user()
             ->pesanan()
-            ->with('detail.produk.produkFoto', 'pembayaran')
+            ->with([
+                'detail.produk.produkFoto',
+                'pembayaran',
+            ])
             ->whereNotIn('status_pesanan', [
                 'batal',
                 'dibatalkan',
             ])
             ->latest('tanggal_pesanan')
-            ->paginate(10);
+            ->paginate(3)
+            ->withQueryString();
 
-        return view('pembeli.pesanan', compact('daftarPesanan'));
+        return view(
+            'pembeli.pesanan',
+            compact('daftarPesanan')
+        );
     }
+
 
     /**
      * Membuat Snap Token Midtrans untuk pesanan pembeli yang menunggu pembayaran online.
